@@ -7,20 +7,37 @@ let logger: Logger = Logger(subsystem: "MyLib", category: "Tests")
 
 @Suite struct MyLibTests {
 
-    @Test func myLib() throws {
-        logger.log("running testMyLib")
-        #expect(1 + 2 == 3, "basic test")
+
+  @Test func actorOrdering_call2BetweenPerformAsyncAndAlwaysSwitch() async throws {
+    ConcurrencyOrderLog.reset()
+    print("actorOrdering_call2BetweenPerformAsyncAndAlwaysSwitch test start")
+    let actor = MyActor(s: S())
+
+    let callTask = Task {
+      await actor.call()
+    }
+    try? await Task.sleep(for: .milliseconds(10))
+    await actor.call2()
+    await callTask.value
+
+    let events = ConcurrencyOrderLog.snapshot()
+
+    guard
+      let performAsyncEnd = events.firstIndex(of: "performAsync_end"),
+      let call2Index = events.firstIndex(of: "call2"),
+      let alwaysSwitchEnd = events.firstIndex(of: "alwaysSwitch_end")
+    else {
+      #expect(false, "expected performAsync_end, call2, alwaysSwitch_end in log; got: \(events)")
+      return
     }
 
-    @Test func decodeType() throws {
-        // load the TestData.json file from the Resources folder and decode it into a struct
-        let resourceURL: URL = try #require(Bundle.module.url(forResource: "TestData", withExtension: "json"))
-        let testData = try JSONDecoder().decode(TestData.self, from: Data(contentsOf: resourceURL))
-        #expect(testData.testModuleName == "MyLib")
-    }
-
-}
-
-struct TestData : Codable, Hashable {
-    var testModuleName: String
+    #expect(
+      performAsyncEnd < call2Index,
+      "call2 should run strictly after performAsync completes (Swift actor isolation); got: \(events)"
+    )
+    #expect(
+      call2Index < alwaysSwitchEnd,
+      "call2 should run before alwaysSwitch finishes; got: \(events)"
+    )
+  }
 }
